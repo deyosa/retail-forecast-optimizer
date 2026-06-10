@@ -7,10 +7,17 @@ End-to-end pipeline that predicts weekly retail demand by SKU/account and recomm
 ## Features
 
 - **Drag-and-drop dashboard** — upload CSV or Excel, get results in the browser
+- **Automatic data cleaning** — gap filling, outlier winsorization, promo type validation, data quality report
 - **Three ML models compared** — Ridge, Random Forest, Gradient Boosting; winner selected by WMAPE on a time-based holdout
-- **Feature engineering** — seasonality, price elasticity, discount lift, lag features, rolling demand, ad spend effects
-- **Promotion optimizer** — greedy ROI-ranked scenario selection under a fixed budget
-- **Interactive Plotly charts** — sales trend, actual vs predicted, incremental profit, spend scatter
+- **80% prediction intervals** — residual-based confidence bands on every forecast
+- **Multi-week demand forecast** — recursive horizon forecast (configurable 4–16 weeks ahead)
+- **Feature engineering** — Fourier seasonality terms, long-run trend, price elasticity, discount lift, lag features, rolling demand, ad spend effects
+- **Cold-start handling** — new/sparse SKUs forecasted using category-level medians as lag fallback
+- **Globally optimal promotion plan** — binary ILP via `scipy.optimize.milp`; greedy fallback if unavailable
+- **Cannibalization adjustment** — 12% incremental profit penalty for competing same-category promos at the same account
+- **Per-category COGS** — realistic cost-of-goods rates by category instead of a flat 55%
+- **Model drift monitoring** — rolling WMAPE tracking with configurable drift alert threshold
+- **Interactive Plotly charts** — sales trend, actual vs predicted with confidence band, multi-week horizon, rolling accuracy, promotion ROI
 - **Standalone HTML report** — one shareable file, no server required
 - **CSV + Excel input** — `.csv`, `.xlsx`, `.xls` all supported
 
@@ -41,8 +48,11 @@ python run_pipeline.py --generate-sample --budget 25000
 # Use your own file (CSV or Excel)
 python run_pipeline.py --input data/your_file.xlsx --budget 50000
 
-# Also generate an HTML report and open it in the browser
+# Generate HTML report and open it in the browser
 python run_pipeline.py --generate-sample --budget 25000 --html-report
+
+# Skip automatic data cleaning
+python run_pipeline.py --input data/your_file.csv --no-clean
 ```
 
 ---
@@ -51,10 +61,10 @@ python run_pipeline.py --generate-sample --budget 25000 --html-report
 
 | Tab | What you see |
 |-----|-------------|
-| **Data Overview** | Total records, date range, SKU/account count, weekly sales trend, sales by SKU & account, promo-type lift chart |
-| **Forecast Results** | Best model KPIs (WMAPE, MAE, RMSE), model comparison table, actual vs predicted chart, error distribution, MAE by SKU |
-| **Promotion Plan** | Budget utilisation, blended ROI, incremental profit bar chart, spend vs profit scatter, full recommended action table |
-| **Export** | Download promotion plan / all scenarios / model metrics as CSV, generate & download the standalone HTML report |
+| **Data Overview** | KPI cards, data quality warnings (gaps filled, outliers capped), weekly sales trend, sales by SKU & account, promo-type lift chart |
+| **Forecast & Monitor** | Best model KPIs, model comparison table, actual vs predicted chart with 80% confidence band, error distribution, MAE by SKU, multi-week horizon forecast, rolling WMAPE chart with drift alert |
+| **Promotion Plan** | Budget utilisation, blended ROI, incremental profit bar chart, spend vs profit scatter, cannibalization disclosure, full recommended action table |
+| **Export** | Download promotion plan / all scenarios / model metrics / demand forecast as CSV; generate & download the standalone HTML report |
 
 ---
 
@@ -77,6 +87,8 @@ Your CSV or Excel file must contain these columns:
 | `stockout_rate` | float | Fraction of time out of stock (0.0–1.0) |
 | `sales_units` | int | Units sold — the forecast target |
 
+The auto-clean step will fix short date gaps, cap extreme outliers, and standardize `promo_type` values before training.
+
 ---
 
 ## Outputs
@@ -84,10 +96,11 @@ Your CSV or Excel file must contain these columns:
 | File | Description |
 |------|-------------|
 | `outputs/model_metrics.csv` | MAE, RMSE, MAPE, WMAPE for all three models |
-| `outputs/test_predictions.csv` | Holdout actuals vs predictions with absolute error |
+| `outputs/test_predictions.csv` | Holdout actuals, predictions, 80% intervals, absolute error |
 | `outputs/best_retail_forecast_model.joblib` | Serialised best-model pipeline |
+| `outputs/demand_forecast.csv` | Multi-week ahead baseline forecast by SKU/account |
 | `outputs/all_promotion_scenarios.csv` | Every candidate scenario with predicted sales and financials |
-| `outputs/optimized_trade_plan.csv` | Final selected promotions under budget |
+| `outputs/optimized_trade_plan.csv` | Final selected promotions under budget (post-cannibalization) |
 | `outputs/weekly_sales_trend.png` | Static sales trend chart |
 | `outputs/actual_vs_predicted.png` | Static holdout accuracy chart |
 | `outputs/optimized_plan_incremental_profit.png` | Static promotion ROI chart |
@@ -105,10 +118,12 @@ retail-forecast-optimizer/
 ├── data/
 │   └── retail_sales_sample.csv
 ├── src/
-│   ├── data_generator.py       # Synthetic data generation
-│   ├── features.py             # Feature engineering & lag features
-│   ├── modeling.py             # Model training, evaluation, selection
-│   ├── optimizer.py            # Promotion scenario scoring & budget optimisation
+│   ├── data_cleaner.py         # Validation, gap fill, winsorization, quality report
+│   ├── data_generator.py       # Synthetic data with seasonality, events, trends
+│   ├── features.py             # Fourier terms, lag features, cold-start fallback
+│   ├── modeling.py             # Model training, prediction intervals, horizon forecast
+│   ├── optimizer.py            # ILP optimizer, cannibalization, per-category COGS
+│   ├── monitor.py              # Rolling WMAPE, drift detection
 │   ├── visualize.py            # Static matplotlib charts
 │   └── report_generator.py    # Standalone HTML report builder
 └── outputs/                    # All generated files
@@ -122,16 +137,18 @@ retail-forecast-optimizer/
 python run_pipeline.py [OPTIONS]
 
 Options:
-  --input PATH          Path to CSV or Excel input file (default: data/retail_sales_sample.csv)
-  --generate-sample     Generate and use synthetic sample data
-  --budget FLOAT        Promotion budget in dollars (default: 25000)
-  --output-dir PATH     Output directory (default: outputs)
-  --test-weeks INT      Weeks held out for model evaluation (default: 16)
-  --html-report         Generate a standalone HTML report and open it in the browser
+  --input PATH            Path to CSV or Excel input file (default: data/retail_sales_sample.csv)
+  --generate-sample       Generate and use synthetic sample data
+  --budget FLOAT          Promotion budget in dollars (default: 25000)
+  --output-dir PATH       Output directory (default: outputs)
+  --test-weeks INT        Weeks held out for model evaluation (default: 16)
+  --forecast-weeks INT    Number of weeks to forecast ahead (default: 8)
+  --html-report           Generate a standalone HTML report and open it in the browser
+  --no-clean              Skip automatic data cleaning (gap fill, winsorization)
 ```
 
 ---
 
-## Description
+## Summary
 
-Built an end-to-end retail forecasting and trade promotion optimization system in Python. Engineered time-series features (lags, rolling averages, seasonality, price elasticity) and compared Ridge, Random Forest, and Gradient Boosting models on a chronological holdout set. Implemented a greedy ROI-ranked budget optimizer across SKU/account promotion scenarios. Delivered results through an interactive Streamlit dashboard with drag-and-drop file upload, Plotly charts, and a shareable standalone HTML report.
+Built an end-to-end retail forecasting and trade promotion optimization system in Python. Engineered time-series features including Fourier seasonality terms, long-run trend proxies, price elasticity, lag/rolling demand features, and a cold-start fallback for new SKUs. Compared Ridge, Random Forest, and Gradient Boosting on a chronological holdout set and added residual-based 80% prediction intervals. Implemented a globally optimal binary ILP budget allocator with cannibalization adjustment and per-category COGS, plus rolling WMAPE drift monitoring. Delivered results through an interactive Streamlit dashboard with drag-and-drop file upload, confidence band charts, multi-week horizon forecasts, and a shareable standalone HTML report.
