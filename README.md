@@ -132,6 +132,6 @@ Options:
 
 ---
 
-## Resume-friendly description
+## Description
 
 Built an end-to-end retail forecasting and trade promotion optimization system in Python. Engineered time-series features (lags, rolling averages, seasonality, price elasticity) and compared Ridge, Random Forest, and Gradient Boosting models on a chronological holdout set. Implemented a greedy ROI-ranked budget optimizer across SKU/account promotion scenarios. Delivered results through an interactive Streamlit dashboard with drag-and-drop file upload, Plotly charts, and a shareable standalone HTML report.
